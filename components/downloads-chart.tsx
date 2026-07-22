@@ -1,9 +1,10 @@
 "use client"
 
 import { useMemo } from "react"
+import dynamic from "next/dynamic"
 
-import { Area, Line } from "@/components/dither-kit/area"
-import { AreaChart, LineChart } from "@/components/dither-kit/area-chart"
+import { Area } from "@/components/dither-kit/area"
+import { AreaChart } from "@/components/dither-kit/area-chart"
 import type { ChartConfig } from "@/components/dither-kit/chart-context"
 import { Grid } from "@/components/dither-kit/grid"
 import { Legend } from "@/components/dither-kit/legend"
@@ -18,6 +19,23 @@ import {
   type DownloadGrouping,
   type DownloadPoint,
 } from "@/lib/npm-stats"
+
+const SimpleDownloadsChart = dynamic(
+  () =>
+    import("@/components/simple-downloads-chart").then(
+      (module) => module.SimpleDownloadsChart
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="h-[280px] animate-pulse bg-zinc-900/50 sm:h-[340px]"
+        role="status"
+        aria-label="Loading simplified chart"
+      />
+    ),
+  }
+)
 
 export function DownloadsChart({
   points,
@@ -43,22 +61,7 @@ export function DownloadsChart({
   )
 
   if (simplified) {
-    return (
-      <LineChart
-        data={downloads}
-        config={config}
-        bloom="off"
-        showSparkles={false}
-        animationDuration={450}
-        className="h-[280px] sm:h-[340px]"
-      >
-        <Grid horizontal strokeDasharray="1 0" />
-        <XAxis dataKey="label" maxTicks={6} />
-        <YAxis tickFormatter={formatCompact} />
-        <Tooltip labelKey="label" valueFormatter={formatNumber} />
-        <Line dataKey="downloads" variant="solid" />
-      </LineChart>
-    )
+    return <SimpleDownloadsChart data={downloads} />
   }
 
   return (
