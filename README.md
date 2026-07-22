@@ -1,36 +1,72 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# npm chart stats
 
-## Getting Started
+An interactive dashboard for exploring npm package download history, release metadata, dependencies, maintainers, and registry health signals.
 
-First, run the development server:
+[Open the live app](https://npm-chart-stats.vercel.app) · [View the source](https://github.com/MohtashamMurshid/npm-chart-stats)
+
+## Features
+
+- Search npm packages with autocomplete suggestions.
+- Explore all-time, yearly, monthly, weekly, or custom download ranges.
+- Group download data by day, week, or month.
+- Switch chart colors or enable a simplified line-chart view.
+- Inspect versions, maintainers, dependencies, package size, and npm quality scores.
+- Export the current chart as CSV or PNG and share searches through the URL.
+
+## Tech stack
+
+- [Next.js 16](https://nextjs.org/) with the App Router
+- [React 19](https://react.dev/) and TypeScript
+- [Tailwind CSS 4](https://tailwindcss.com/)
+- A custom canvas-based dither chart renderer using D3 scales and shapes
+- [Base UI](https://base-ui.com/) primitives and [Lucide](https://lucide.dev/) icons
+
+## Run locally
+
+Requirements: Node.js 20 or newer and [pnpm](https://pnpm.io/).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+git clone https://github.com/MohtashamMurshid/npm-chart-stats.git
+cd npm-chart-stats
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). No environment variables are required.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Commands
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Command | Purpose |
+| --- | --- |
+| `pnpm dev` | Start the local development server |
+| `pnpm lint` | Run ESLint |
+| `pnpm build` | Create a production build |
+| `pnpm start` | Serve the production build |
 
-## Learn More
+## How it works
 
-To learn more about Next.js, take a look at the following resources:
+The browser requests normalized package data from two server routes:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `GET /api/search?q=react` returns npm package suggestions.
+- `GET /api/npm?package=react&start=2026-01-01&end=2026-01-31` combines registry metadata, npm search scores, and download history.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Long download ranges are split into smaller upstream requests, then merged into one response. The dashboard aggregates those daily points for its week and month views. Data comes from the public [npm registry](https://registry.npmjs.org/) and [npm downloads API](https://github.com/npm/registry/blob/main/docs/download-counts.md).
 
-## Deploy on Vercel
+## Project structure
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```text
+app/
+  api/                  npm data proxy and normalization routes
+  page.tsx              dashboard entry point
+components/
+  dither-kit/           custom chart primitives and canvas renderer
+  npm-stats-dashboard.tsx
+lib/
+  npm-stats.ts          shared types, formatting, and aggregation
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Deploy
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/MohtashamMurshid/npm-chart-stats)
+
+The app needs no environment variables for a standard Vercel deployment.
