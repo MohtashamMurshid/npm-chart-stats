@@ -19,7 +19,7 @@ type PngExportOptions = {
   chartRoot: HTMLElement
   packageName: string
   rangeLabel: string
-  groupingLabel: string
+  chartDetail: string
   accent: string
   stats: ChartExportStat[]
 }
@@ -167,7 +167,7 @@ export async function composeBrandedChartPng({
   chartRoot,
   packageName,
   rangeLabel,
-  groupingLabel,
+  chartDetail,
   accent,
   stats,
 }: PngExportOptions) {
@@ -217,7 +217,7 @@ export async function composeBrandedChartPng({
     color: "#fafafa",
     font: `600 32px ${monoFont}`,
   })
-  drawText(context, `${rangeLabel} · grouped by ${groupingLabel.toLowerCase()}`, horizontalPadding + 22, 88, {
+  drawText(context, `${rangeLabel} · ${chartDetail}`, horizontalPadding + 22, 88, {
     color: "#71717a",
     font: `14px ${bodyFont}`,
   })

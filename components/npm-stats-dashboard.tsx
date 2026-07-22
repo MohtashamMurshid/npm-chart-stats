@@ -15,7 +15,7 @@ import {
   Search,
 } from "lucide-react"
 
-import { DownloadsChart } from "@/components/downloads-chart"
+import { DownloadsChart, type ChartMode } from "@/components/downloads-chart"
 import { PackageMetadata } from "@/components/package-metadata"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -81,6 +81,13 @@ const CHART_COLORS = [
   accent: string
   hover: string
 }>
+
+const CHART_MODES: Array<{ value: ChartMode; label: string }> = [
+  { value: "area", label: "Area" },
+  { value: "bars", label: "Bars" },
+  { value: "heatmap", label: "Heatmap" },
+  { value: "radar", label: "Radar" },
+]
 
 const CHART_COLOR_KEY = "npm-chart-stats:chart-color"
 const SIMPLIFIED_KEY = "npm-chart-stats:simplified"
@@ -151,6 +158,7 @@ export function NpmStatsDashboard({
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [copied, setCopied] = useState(false)
   const [chartColor, setChartColor] = useState<ChartColor>("green")
+  const [chartMode, setChartMode] = useState<ChartMode>("area")
   const [simplified, setSimplified] = useState(false)
   const [exportStatus, setExportStatus] = useState<ExportStatus>("idle")
   const [chartExportElement, setChartExportElement] = useState<HTMLDivElement | null>(null)
@@ -195,13 +203,18 @@ export function NpmStatsDashboard({
       : []
 
   const selectedChartColor = CHART_COLORS.find((color) => color.value === chartColor) ?? CHART_COLORS[0]
+  const renderedChartMode = simplified ? "area" : chartMode
+  const groupingDisabled = renderedChartMode === "heatmap" || renderedChartMode === "radar"
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       const storedColor = window.localStorage.getItem(CHART_COLOR_KEY)
       const storedSimplified = window.localStorage.getItem(SIMPLIFIED_KEY)
       if (isChartColor(storedColor)) setChartColor(storedColor)
-      if (storedSimplified === "true") setSimplified(true)
+      if (storedSimplified === "true") {
+        setChartMode("area")
+        setSimplified(true)
+      }
     }, 0)
 
     return () => window.clearTimeout(timeout)
@@ -326,8 +339,13 @@ export function NpmStatsDashboard({
       statsRequest.range === "custom"
         ? `${formatDate(data.downloads.start)} — ${formatDate(data.downloads.end)}`
         : (RANGES.find((item) => item.value === statsRequest.range)?.label ?? "Selected range")
-    const groupingLabel =
-      GROUPINGS.find((item) => item.value === grouping)?.label ?? grouping
+    const groupingLabel = GROUPINGS.find((item) => item.value === grouping)?.label ?? grouping
+    const chartDetail =
+      renderedChartMode === "heatmap"
+        ? "daily calendar heatmap"
+        : renderedChartMode === "radar"
+          ? "downloads by UTC weekday"
+          : `grouped by ${groupingLabel.toLowerCase()}`
     const stats: ChartExportStat[] = [
       {
         label: "Total downloads",
@@ -361,7 +379,7 @@ export function NpmStatsDashboard({
         chartRoot,
         packageName: data.metadata.name,
         rangeLabel: activeRangeLabel,
-        groupingLabel,
+        chartDetail,
         accent: selectedChartColor.accent,
         stats,
       })
@@ -394,6 +412,7 @@ export function NpmStatsDashboard({
   }
 
   function setSimplifiedMode(checked: boolean) {
+    if (checked) setChartMode("area")
     setSimplified(checked)
     window.localStorage.setItem(SIMPLIFIED_KEY, String(checked))
   }
@@ -538,6 +557,24 @@ export function NpmStatsDashboard({
 
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <fieldset className="flex items-center gap-1 border border-zinc-800 p-1" aria-label="Chart type">
+                        <legend className="sr-only">Chart type</legend>
+                        {CHART_MODES.map((mode) => (
+                          <button
+                            key={mode.value}
+                            type="button"
+                            aria-pressed={chartMode === mode.value}
+                            disabled={simplified && mode.value !== "area"}
+                            onClick={() => setChartMode(mode.value)}
+                            className={cn(
+                              controlClass(chartMode === mode.value),
+                              "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+                            )}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </fieldset>
                       <fieldset className="flex items-center gap-2" aria-label="Chart color">
                         <legend className="sr-only">Chart color</legend>
                         <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-600">Color</span>
@@ -620,16 +657,33 @@ export function NpmStatsDashboard({
                 <div className="mb-2 flex items-center justify-between gap-4">
                   <div className="flex gap-1" role="tablist" aria-label="Download grouping">
                     {GROUPINGS.map((item) => (
-                      <button key={item.value} type="button" role="tab" aria-selected={grouping === item.value} onClick={() => setGrouping(item.value)} className={controlClass(grouping === item.value)}>
+                      <button
+                        key={item.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={grouping === item.value}
+                        disabled={groupingDisabled}
+                        onClick={() => setGrouping(item.value)}
+                        className={cn(
+                          controlClass(grouping === item.value),
+                          "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+                        )}
+                      >
                         {item.label}
                       </button>
                     ))}
                   </div>
-                  <p className="hidden font-mono text-[10px] text-zinc-700 sm:block">{formatNumber(chartPoints.length)} {grouping === "day" ? "points" : `${grouping}s`}</p>
+                  <p className="hidden font-mono text-[10px] text-zinc-700 sm:block">
+                    {renderedChartMode === "heatmap"
+                      ? `${formatNumber(data.downloads.points.length)} daily points`
+                      : renderedChartMode === "radar"
+                        ? "7 UTC weekday totals"
+                        : `${formatNumber(chartPoints.length)} ${grouping === "day" ? "points" : `${grouping}s`}`}
+                  </p>
                 </div>
 
                 <div ref={setChartExportElement} className="overflow-hidden">
-                  <DownloadsChart points={data.downloads.points} grouping={grouping} color={chartColor} simplified={simplified} />
+                  <DownloadsChart points={data.downloads.points} grouping={grouping} color={chartColor} simplified={simplified} mode={chartMode} />
                 </div>
                 {!simplified && range === "all" && data.downloads.start === "2015-01-10" ? (
                   <p className="mt-2 text-[11px] leading-5 text-zinc-700">“All time” begins January 10, 2015, the earliest daily download date exposed by npm’s public API.</p>
