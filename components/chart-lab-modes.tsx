@@ -245,10 +245,11 @@ export function DownloadHeatmap({ data, color }: { data: DownloadPoint[]; color:
     const column = Math.floor((startWeekday + index) / 7)
     labels.push({ year, x: left + column * columnWidth })
     return labels
-  }, []).filter((label, index, labels) => {
-    const next = labels[index + 1]
-    return !next || next.x - label.x >= 28
-  })
+  }, []).reduce<Array<{ year: string; x: number }>>((retained, label, index, labels) => {
+    if (!retained.length || label.x - retained.at(-1)!.x >= 28) retained.push(label)
+    else if (index === labels.length - 1) retained.splice(-1, 1, label)
+    return retained
+  }, [])
   return (
     <div ref={ref} className="relative h-[360px] sm:h-[520px]" onPointerMove={move} onPointerLeave={() => setHover(null)}>
       <canvas ref={canvasRef} className="absolute inset-0 size-full" aria-hidden="true" />
