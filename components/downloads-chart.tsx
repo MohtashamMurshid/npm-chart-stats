@@ -12,6 +12,7 @@ import type { DitherColor } from "@/components/dither-kit/palette"
 import { Tooltip } from "@/components/dither-kit/tooltip"
 import { XAxis } from "@/components/dither-kit/x-axis"
 import { YAxis } from "@/components/dither-kit/y-axis"
+import { DitherBars, DownloadHeatmap, WeekdayRadar } from "@/components/chart-lab-modes"
 import {
   aggregateDownloads,
   formatCompact,
@@ -42,11 +43,13 @@ export function DownloadsChart({
   grouping,
   color,
   simplified,
+  mode = "area",
 }: {
   points: DownloadPoint[]
   grouping: DownloadGrouping
   color: DitherColor
   simplified: boolean
+  mode?: ChartMode
 }) {
   const downloads = useMemo(() => aggregateDownloads(points, grouping), [grouping, points])
   const config = useMemo(
@@ -64,6 +67,10 @@ export function DownloadsChart({
     return <SimpleDownloadsChart data={downloads} />
   }
 
+  if (mode === "bars") return <DitherBars data={downloads} color={color} />
+  if (mode === "heatmap") return <DownloadHeatmap data={points} color={color} />
+  if (mode === "radar") return <WeekdayRadar data={points} color={color} />
+
   return (
     <AreaChart
       data={downloads}
@@ -80,3 +87,5 @@ export function DownloadsChart({
     </AreaChart>
   )
 }
+
+export type ChartMode = "area" | "bars" | "heatmap" | "radar"
