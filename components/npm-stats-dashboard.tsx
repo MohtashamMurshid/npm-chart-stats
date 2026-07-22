@@ -1,7 +1,8 @@
 "use client"
 
-import { type CSSProperties, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
+import { useQuery } from "@tanstack/react-query"
 import {
   ArrowUpRight,
   CalendarDays,
@@ -20,6 +21,17 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import type { DitherColor } from "@/components/dither-kit/palette"
 import {
+  buildDownloadsCsv,
+  composeBrandedChartPng,
+  downloadFile,
+  exportFilename,
+  type ChartExportStat,
+} from "@/lib/chart-export"
+import {
+  npmStatsQueryOptions,
+  packageSearchQueryOptions,
+} from "@/lib/npm-queries"
+import {
   aggregateDownloads,
   formatCompact,
   formatDate,
@@ -27,17 +39,18 @@ import {
   shiftUtcDay,
   todayUtc,
   type DownloadGrouping,
-  type NpmStatsResponse,
 } from "@/lib/npm-stats"
 import { cn } from "@/lib/utils"
 
 type RangePreset = "all" | "7d" | "30d" | "1y" | "custom"
 type ChartColor = Exclude<DitherColor, "grey">
+type ExportStatus = "idle" | "saving" | "saved-csv" | "saved-png" | "error"
 
-type SearchSuggestion = {
-  name: string
-  version?: string
-  description?: string
+type StatsRequest = {
+  packageName: string
+  range: RangePreset
+  customStart: string
+  customEnd: string
 }
 
 const GROUPINGS: Array<{ value: DownloadGrouping; label: string }> = [
@@ -84,6 +97,17 @@ function datesForPreset(preset: RangePreset, customStart: string, customEnd: str
   return { start: shiftUtcDay(end, -(days - 1)), end }
 }
 
+function useDebouncedValue<T>(value: T, delay: number) {
+  const [debouncedValue, setDebouncedValue] = useState(value)
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedValue(value), delay)
+    return () => window.clearTimeout(timeout)
+  }, [delay, value])
+
+  return debouncedValue
+}
+
 function Stat({ label, value, detail, simplified }: { label: string; value: string; detail: string; simplified: boolean }) {
   return (
     <div className="min-w-0 border-t border-zinc-800 py-4 lg:border-t-0 lg:border-l lg:px-5 lg:first:border-l-0 lg:first:pl-0">
@@ -120,21 +144,55 @@ export function NpmStatsDashboard({
   initialEnd: string
 }) {
   const [query, setQuery] = useState(initialPackage)
-  const [selectedPackage, setSelectedPackage] = useState(initialPackage)
   const [range, setRange] = useState<RangePreset>(initialRange)
   const [customStart, setCustomStart] = useState(initialStart)
   const [customEnd, setCustomEnd] = useState(initialEnd)
   const [grouping, setGrouping] = useState<DownloadGrouping>("day")
-  const [data, setData] = useState<NpmStatsResponse | null>(null)
-  const [error, setError] = useState("")
-  const [loading, setLoading] = useState(true)
-  const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [copied, setCopied] = useState(false)
   const [chartColor, setChartColor] = useState<ChartColor>("green")
   const [simplified, setSimplified] = useState(false)
-  const statsAbortRef = useRef<AbortController | null>(null)
-  const chartExportRef = useRef<HTMLDivElement>(null)
+  const [exportStatus, setExportStatus] = useState<ExportStatus>("idle")
+  const [chartExportElement, setChartExportElement] = useState<HTMLDivElement | null>(null)
+  const [statsRequest, setStatsRequest] = useState<StatsRequest>({
+    packageName: initialPackage,
+    range: initialRange,
+    customStart: initialStart,
+    customEnd: initialEnd,
+  })
+  const exportStatusTimeoutRef = useRef<number | null>(null)
+
+  const requestedDates = datesForPreset(
+    statsRequest.range,
+    statsRequest.customStart,
+    statsRequest.customEnd
+  )
+  const statsOptions = npmStatsQueryOptions(statsRequest.packageName, requestedDates)
+  const statsQuery = useQuery({
+    ...statsOptions,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === statsOptions.queryKey[1] ? previousData : undefined,
+  })
+  const data = statsQuery.data
+  const loading = statsQuery.isPending
+  const fetching = statsQuery.isFetching
+  const error = statsQuery.error instanceof Error ? statsQuery.error.message : ""
+  const selectedPackage =
+    data && !statsQuery.isPlaceholderData ? data.metadata.name : statsRequest.packageName
+  const normalizedSearch = query.trim()
+  const debouncedSearch = useDebouncedValue(normalizedSearch, 250)
+  const canSearchSuggestions =
+    showSuggestions &&
+    debouncedSearch.length >= 2 &&
+    debouncedSearch.toLowerCase() !== selectedPackage.toLowerCase()
+  const suggestionsQuery = useQuery({
+    ...packageSearchQueryOptions(debouncedSearch),
+    enabled: canSearchSuggestions,
+  })
+  const suggestions =
+    canSearchSuggestions && debouncedSearch === normalizedSearch
+      ? (suggestionsQuery.data ?? [])
+      : []
 
   const selectedChartColor = CHART_COLORS.find((color) => color.value === chartColor) ?? CHART_COLORS[0]
 
@@ -149,108 +207,27 @@ export function NpmStatsDashboard({
     return () => window.clearTimeout(timeout)
   }, [])
 
-  const loadStats = useCallback(
-    async (
-      packageName: string,
-      nextRange: RangePreset,
-      nextCustomStart: string,
-      nextCustomEnd: string
-    ) => {
-      statsAbortRef.current?.abort()
-      const controller = new AbortController()
-      statsAbortRef.current = controller
-      setLoading(true)
-      setError("")
-      setShowSuggestions(false)
-
-      const params = new URLSearchParams({ package: packageName.trim() })
-      const dates = datesForPreset(nextRange, nextCustomStart, nextCustomEnd)
-      if (dates.start) params.set("start", dates.start)
-      if (dates.end) params.set("end", dates.end)
-
-      try {
-        const response = await fetch(`/api/npm?${params}`, { signal: controller.signal })
-        const result = (await response.json()) as NpmStatsResponse | { error?: string }
-        if (!response.ok || !("metadata" in result)) {
-          throw new Error("error" in result ? result.error : "Unable to load this package.")
-        }
-
-        setData(result)
-        setSelectedPackage(result.metadata.name)
-        setQuery(result.metadata.name)
-        setRange(nextRange)
-
-        const browserParams = new URLSearchParams({ package: result.metadata.name, range: nextRange })
-        if (nextRange === "custom") {
-          browserParams.set("start", nextCustomStart)
-          browserParams.set("end", nextCustomEnd)
-        }
-        window.history.replaceState(null, "", `?${browserParams}`)
-      } catch (caughtError) {
-        if (caughtError instanceof DOMException && caughtError.name === "AbortError") return
-        setError(caughtError instanceof Error ? caughtError.message : "Unable to load this package.")
-      } finally {
-        if (!controller.signal.aborted) setLoading(false)
-      }
-    },
-    []
-  )
-
   useEffect(() => {
-    const controller = new AbortController()
-    statsAbortRef.current = controller
-    const params = new URLSearchParams({ package: initialPackage })
-    const dates = datesForPreset(initialRange, initialStart, initialEnd)
-    if (dates.start) params.set("start", dates.start)
-    if (dates.end) params.set("end", dates.end)
+    if (!data || statsQuery.isPlaceholderData) return
 
-    void fetch(`/api/npm?${params}`, { signal: controller.signal })
-      .then(async (response) => {
-        const result = (await response.json()) as NpmStatsResponse | { error?: string }
-        if (!response.ok || !("metadata" in result)) {
-          throw new Error("error" in result ? result.error : "Unable to load this package.")
-        }
-        return result
-      })
-      .then((result) => {
-        setData(result)
-        setSelectedPackage(result.metadata.name)
-        setQuery(result.metadata.name)
-      })
-      .catch((caughtError: unknown) => {
-        if (caughtError instanceof DOMException && caughtError.name === "AbortError") return
-        setError(caughtError instanceof Error ? caughtError.message : "Unable to load this package.")
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-
-    return () => controller.abort()
-  }, [initialEnd, initialPackage, initialRange, initialStart])
-
-  useEffect(() => {
-    if (!showSuggestions || query.trim().length < 2 || query === selectedPackage) return
-
-    const controller = new AbortController()
-    const timeout = window.setTimeout(async () => {
-      try {
-        const response = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}`, {
-          signal: controller.signal,
-        })
-        const result = (await response.json()) as { results?: SearchSuggestion[] }
-        setSuggestions(result.results ?? [])
-      } catch (caughtError) {
-        if (!(caughtError instanceof DOMException && caughtError.name === "AbortError")) {
-          setSuggestions([])
-        }
-      }
-    }, 250)
-
-    return () => {
-      window.clearTimeout(timeout)
-      controller.abort()
+    const browserParams = new URLSearchParams({
+      package: data.metadata.name,
+      range: statsRequest.range,
+    })
+    if (statsRequest.range === "custom") {
+      browserParams.set("start", statsRequest.customStart)
+      browserParams.set("end", statsRequest.customEnd)
     }
-  }, [query, selectedPackage, showSuggestions])
+    window.history.replaceState(null, "", `?${browserParams}`)
+  }, [data, statsQuery.isPlaceholderData, statsRequest])
+
+  useEffect(() => {
+    return () => {
+      if (exportStatusTimeoutRef.current !== null) {
+        window.clearTimeout(exportStatusTimeoutRef.current)
+      }
+    }
+  }, [])
 
   const chartPoints = useMemo(
     () => (data ? aggregateDownloads(data.downloads.points, grouping) : []),
@@ -260,34 +237,148 @@ export function NpmStatsDashboard({
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!query.trim()) return
-    void loadStats(query, range, customStart, customEnd)
+    requestStats(query, range, customStart, customEnd)
+  }
+
+  function requestStats(
+    packageName: string,
+    nextRange: RangePreset,
+    nextCustomStart: string,
+    nextCustomEnd: string
+  ) {
+    const nextRequest: StatsRequest = {
+      packageName: packageName.trim(),
+      range: nextRange,
+      customStart: nextCustomStart,
+      customEnd: nextCustomEnd,
+    }
+    const isSameRequest =
+      nextRequest.packageName === statsRequest.packageName &&
+      nextRequest.range === statsRequest.range &&
+      nextRequest.customStart === statsRequest.customStart &&
+      nextRequest.customEnd === statsRequest.customEnd
+
+    setShowSuggestions(false)
+    setRange(nextRange)
+    if (isSameRequest) {
+      void statsQuery.refetch()
+    } else {
+      setStatsRequest(nextRequest)
+    }
   }
 
   function selectRange(nextRange: RangePreset) {
-    setRange(nextRange)
-    if (nextRange !== "custom") void loadStats(selectedPackage, nextRange, customStart, customEnd)
+    if (nextRange === "custom") {
+      setRange(nextRange)
+    } else {
+      requestStats(selectedPackage, nextRange, customStart, customEnd)
+    }
+  }
+
+  function showTemporaryExportStatus(status: Exclude<ExportStatus, "idle" | "saving">) {
+    if (exportStatusTimeoutRef.current !== null) {
+      window.clearTimeout(exportStatusTimeoutRef.current)
+    }
+    setExportStatus(status)
+    exportStatusTimeoutRef.current = window.setTimeout(() => {
+      setExportStatus("idle")
+      exportStatusTimeoutRef.current = null
+    }, 2400)
   }
 
   function exportCsv() {
     if (!data) return
-    const rows = ["period,downloads", ...chartPoints.map((point) => `${point.day},${point.downloads}`)]
-    const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = `${data.metadata.name.replace("/", "-")}-${grouping}-downloads.csv`
-    link.click()
-    URL.revokeObjectURL(url)
+    setExportStatus("saving")
+    try {
+      const blob = buildDownloadsCsv({
+        packageName: data.metadata.name,
+        start: data.downloads.start,
+        end: data.downloads.end,
+        grouping,
+        points: chartPoints,
+        total: data.downloads.total,
+      })
+      downloadFile(
+        blob,
+        exportFilename(
+          data.metadata.name,
+          data.downloads.start,
+          data.downloads.end,
+          grouping,
+          "csv"
+        )
+      )
+      showTemporaryExportStatus("saved-csv")
+    } catch {
+      showTemporaryExportStatus("error")
+    }
   }
 
-  function exportPng() {
-    if (!data) return
-    const canvas = chartExportRef.current?.querySelector("canvas")
-    if (!canvas) return
-    const link = document.createElement("a")
-    link.href = canvas.toDataURL("image/png")
-    link.download = `${data.metadata.name.replace("/", "-")}-${grouping}-downloads.png`
-    link.click()
+  async function exportPng() {
+    const chartRoot = chartExportElement
+    if (!data || !chartRoot) {
+      showTemporaryExportStatus("error")
+      return
+    }
+
+    setExportStatus("saving")
+    const activeRangeLabel =
+      statsRequest.range === "custom"
+        ? `${formatDate(data.downloads.start)} — ${formatDate(data.downloads.end)}`
+        : (RANGES.find((item) => item.value === statsRequest.range)?.label ?? "Selected range")
+    const groupingLabel =
+      GROUPINGS.find((item) => item.value === grouping)?.label ?? grouping
+    const stats: ChartExportStat[] = [
+      {
+        label: "Total downloads",
+        value: formatCompact(data.downloads.total),
+        detail: `${formatNumber(data.downloads.total)} in range`,
+      },
+      {
+        label: "Daily average",
+        value: formatCompact(Math.round(data.downloads.average)),
+        detail: `${formatNumber(data.downloads.points.length)} tracked days`,
+      },
+      {
+        label: "Peak day",
+        value: formatCompact(data.downloads.peak?.downloads ?? 0),
+        detail: data.downloads.peak
+          ? formatDate(data.downloads.peak.day)
+          : "No recorded downloads",
+      },
+      {
+        label: "Versions",
+        value: formatNumber(data.metadata.versionCount),
+        detail: `Latest v${data.metadata.version}`,
+      },
+    ]
+
+    try {
+      await new Promise((resolve) => {
+        window.setTimeout(resolve, simplified ? 500 : 950)
+      })
+      const png = await composeBrandedChartPng({
+        chartRoot,
+        packageName: data.metadata.name,
+        rangeLabel: activeRangeLabel,
+        groupingLabel,
+        accent: selectedChartColor.accent,
+        stats,
+      })
+      downloadFile(
+        png,
+        exportFilename(
+          data.metadata.name,
+          data.downloads.start,
+          data.downloads.end,
+          grouping,
+          "png"
+        )
+      )
+      showTemporaryExportStatus("saved-png")
+    } catch {
+      showTemporaryExportStatus("error")
+    }
   }
 
   async function copyInstallCommand() {
@@ -348,7 +439,6 @@ export function NpmStatsDashboard({
                   value={query}
                   onChange={(event) => {
                     setQuery(event.target.value)
-                    setSuggestions([])
                     setShowSuggestions(true)
                   }}
                   onFocus={() => setShowSuggestions(true)}
@@ -362,10 +452,10 @@ export function NpmStatsDashboard({
               </div>
               <Button
                 type="submit"
-                disabled={loading || !query.trim()}
+                disabled={fetching || !query.trim()}
                 className={cn("rounded-none border-l border-zinc-700 bg-zinc-100 px-5 text-zinc-950 hover:bg-white", simplified ? "h-10" : "h-12")}
               >
-                {loading ? <LoaderCircle className="animate-spin" /> : <Search />}
+                {fetching ? <LoaderCircle className="animate-spin" /> : <Search />}
                 <span className="hidden sm:inline">Search package</span>
                 <span className="sm:hidden">Search</span>
               </Button>
@@ -381,7 +471,7 @@ export function NpmStatsDashboard({
                     onClick={() => {
                       setQuery(suggestion.name)
                       setShowSuggestions(false)
-                      void loadStats(suggestion.name, range, customStart, customEnd)
+                      requestStats(suggestion.name, range, customStart, customEnd)
                     }}
                     className="flex w-full items-start justify-between gap-4 px-3 py-2.5 text-left hover:bg-zinc-900 focus-visible:bg-zinc-900 focus-visible:outline-none"
                   >
@@ -397,15 +487,15 @@ export function NpmStatsDashboard({
           </form>
         </section>
 
-        <section aria-live="polite">
+        <section aria-busy={fetching} aria-live="polite">
           {loading ? <LoadingState /> : null}
 
-          {!loading && error ? (
+          {!loading && error && !data ? (
             <div className="border-y border-red-950 py-12 text-center">
               <PackageSearch className="mx-auto size-7 text-red-400" />
               <h2 className="mt-3 text-base font-medium">Package data could not be loaded</h2>
               <p className="mt-2 text-sm text-zinc-500">{error}</p>
-              <Button className="mt-5" variant="outline" onClick={() => void loadStats(query, range, customStart, customEnd)}>
+              <Button className="mt-5" variant="outline" onClick={() => void statsQuery.refetch()}>
                 Try again
               </Button>
             </div>
@@ -483,9 +573,37 @@ export function NpmStatsDashboard({
                         </button>
                       ))}
                     </div>
-                    <div className="flex gap-1">
-                      <Button type="button" variant="outline" size="icon" className="border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white" onClick={exportCsv} title="Download CSV" aria-label="Download CSV"><FileDown /></Button>
-                      <Button type="button" variant="outline" size="icon" className="border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white" onClick={exportPng} title="Download PNG" aria-label="Download PNG"><ImageDown /></Button>
+                    <div className="flex items-center gap-1">
+                      <span className="mr-1 min-w-0 text-right font-mono text-[10px] text-zinc-600" aria-live="polite">
+                        {exportStatus === "saving" ? "Preparing…" : null}
+                        {exportStatus === "saved-csv" ? "Downloaded CSV" : null}
+                        {exportStatus === "saved-png" ? "Downloaded PNG" : null}
+                        {exportStatus === "error" ? "Download failed — try again" : null}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white"
+                        onClick={exportCsv}
+                        disabled={fetching || exportStatus === "saving" || !data}
+                        title="Download CSV"
+                        aria-label="Download CSV"
+                      >
+                        {exportStatus === "saving" ? <LoaderCircle className="animate-spin" /> : <FileDown />}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white"
+                        onClick={() => void exportPng()}
+                        disabled={fetching || exportStatus === "saving" || !data}
+                        title="Download PNG image"
+                        aria-label="Download PNG image"
+                      >
+                        {exportStatus === "saving" ? <LoaderCircle className="animate-spin" /> : <ImageDown />}
+                      </Button>
                     </div>
                     </div>
                   </div>
@@ -495,7 +613,7 @@ export function NpmStatsDashboard({
                   <div className="mb-5 flex flex-col gap-3 border border-zinc-800 p-3 sm:flex-row sm:items-end">
                     <label className="flex-1 font-mono text-[10px] uppercase tracking-wide text-zinc-600">Start date<input type="date" value={customStart} max={customEnd} onChange={(event) => setCustomStart(event.target.value)} className="mt-1.5 h-9 w-full border border-zinc-800 bg-black px-3 font-mono text-xs text-zinc-300 outline-none focus:border-zinc-600" /></label>
                     <label className="flex-1 font-mono text-[10px] uppercase tracking-wide text-zinc-600">End date<input type="date" value={customEnd} min={customStart} max={todayUtc()} onChange={(event) => setCustomEnd(event.target.value)} className="mt-1.5 h-9 w-full border border-zinc-800 bg-black px-3 font-mono text-xs text-zinc-300 outline-none focus:border-zinc-600" /></label>
-                    <Button type="button" className="h-9 bg-zinc-100 text-zinc-950 hover:bg-white" onClick={() => void loadStats(selectedPackage, "custom", customStart, customEnd)}><CalendarDays /> Apply dates</Button>
+                    <Button type="button" className="h-9 bg-zinc-100 text-zinc-950 hover:bg-white" onClick={() => requestStats(selectedPackage, "custom", customStart, customEnd)}><CalendarDays /> Apply dates</Button>
                   </div>
                 ) : null}
 
@@ -510,7 +628,7 @@ export function NpmStatsDashboard({
                   <p className="hidden font-mono text-[10px] text-zinc-700 sm:block">{formatNumber(chartPoints.length)} {grouping === "day" ? "points" : `${grouping}s`}</p>
                 </div>
 
-                <div ref={chartExportRef} className="overflow-hidden">
+                <div ref={setChartExportElement} className="overflow-hidden">
                   <DownloadsChart points={data.downloads.points} grouping={grouping} color={chartColor} simplified={simplified} />
                 </div>
                 {!simplified && range === "all" && data.downloads.start === "2015-01-10" ? (
