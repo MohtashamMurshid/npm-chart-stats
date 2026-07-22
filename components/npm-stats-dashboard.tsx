@@ -204,6 +204,7 @@ export function NpmStatsDashboard({
 
   const selectedChartColor = CHART_COLORS.find((color) => color.value === chartColor) ?? CHART_COLORS[0]
   const renderedChartMode = simplified ? "area" : chartMode
+  const groupingDisabled = renderedChartMode === "heatmap" || renderedChartMode === "radar"
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -656,7 +657,18 @@ export function NpmStatsDashboard({
                 <div className="mb-2 flex items-center justify-between gap-4">
                   <div className="flex gap-1" role="tablist" aria-label="Download grouping">
                     {GROUPINGS.map((item) => (
-                      <button key={item.value} type="button" role="tab" aria-selected={grouping === item.value} onClick={() => setGrouping(item.value)} className={controlClass(grouping === item.value)}>
+                      <button
+                        key={item.value}
+                        type="button"
+                        role="tab"
+                        aria-selected={grouping === item.value}
+                        disabled={groupingDisabled}
+                        onClick={() => setGrouping(item.value)}
+                        className={cn(
+                          controlClass(grouping === item.value),
+                          "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-zinc-500"
+                        )}
+                      >
                         {item.label}
                       </button>
                     ))}

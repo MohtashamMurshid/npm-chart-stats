@@ -34,8 +34,10 @@ function useElementSize<T extends HTMLElement>() {
 
 function prepareCanvas(canvas: HTMLCanvasElement, size: Size) {
   const ratio = Math.min(window.devicePixelRatio || 1, 2)
-  canvas.width = Math.max(1, Math.round(size.width * ratio))
-  canvas.height = Math.max(1, Math.round(size.height * ratio))
+  const width = Math.max(1, Math.round(size.width * ratio))
+  const height = Math.max(1, Math.round(size.height * ratio))
+  if (canvas.width !== width) canvas.width = width
+  if (canvas.height !== height) canvas.height = height
   const context = canvas.getContext("2d")
   if (!context) return null
   context.setTransform(ratio, 0, 0, ratio, 0, 0)
@@ -79,20 +81,56 @@ function drawDitherRect(
   }
 }
 
+function drawDitherPromotion(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  color: DitherColor
+) {
+  const seed = seedOfColor(color)
+  const step = width < 5 ? 1 : 2
+  const promotedAlpha = (0.9 - 0.18) / (1 - 0.18)
+  context.fillStyle = rgb(seed.fill, 1, promotedAlpha)
+  for (let py = Math.floor(y); py < y + height; py += step) {
+    for (let px = Math.floor(x); px < x + width; px += step) {
+      const threshold = BAYER[Math.abs(py) & 3][Math.abs(px) & 3]
+      if (threshold <= 0.68 || threshold > 0.95) continue
+      context.fillRect(px, py, Math.min(step, x + width - px), Math.min(step, y + height - py))
+    }
+  }
+}
+
 export function DitherBars({ data, color }: { data: ChartDownloadPoint[]; color: DitherColor }) {
   const { ref, size } = useElementSize<HTMLDivElement>()
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const hoverCanvasRef = useRef<HTMLCanvasElement>(null)
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [hover, setHover] = useState<Hover>(null)
   const plot = BAR_PLOT
   const max = Math.max(1, ...data.map((point) => point.downloads))
+  const bars = useMemo(() => {
+    const plotWidth = Math.max(1, size.width - plot.left - plot.right)
+    const plotHeight = Math.max(1, size.height - plot.top - plot.bottom)
+    const slot = plotWidth / Math.max(data.length, 1)
+    const width = Math.max(1, Math.min(slot * 0.72, 22))
+    return data.map((point, index) => {
+      const height = (point.downloads / max) * plotHeight
+      return {
+        x: plot.left + slot * index + (slot - width) / 2,
+        y: plot.top + plotHeight - height,
+        width,
+        height,
+      }
+    })
+  }, [data, max, plot.bottom, plot.left, plot.right, plot.top, size.height, size.width])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !size.width || !size.height) return
     const context = prepareCanvas(canvas, size)
     if (!context) return
-    const plotWidth = Math.max(1, size.width - plot.left - plot.right)
     const plotHeight = Math.max(1, size.height - plot.top - plot.bottom)
     context.strokeStyle = "#27272a"
     context.lineWidth = 1
@@ -103,15 +141,19 @@ export function DitherBars({ data, color }: { data: ChartDownloadPoint[]; color:
       context.lineTo(size.width - plot.right, y + 0.5)
       context.stroke()
     }
-    const slot = plotWidth / Math.max(data.length, 1)
-    const barWidth = Math.max(1, Math.min(slot * 0.72, 22))
-    data.forEach((point, index) => {
-      const height = (point.downloads / max) * plotHeight
-      const x = plot.left + slot * index + (slot - barWidth) / 2
-      const y = plot.top + plotHeight - height
-      drawDitherRect(context, x, y, barWidth, height, color, hoverIndex === index ? 0.95 : 0.68)
+    bars.forEach((bar) => {
+      drawDitherRect(context, bar.x, bar.y, bar.width, bar.height, color, 0.68)
     })
-  }, [color, data, hoverIndex, max, plot.bottom, plot.left, plot.right, plot.top, size])
+  }, [bars, color, plot.bottom, plot.left, plot.right, plot.top, size])
+
+  useEffect(() => {
+    const canvas = hoverCanvasRef.current
+    if (!canvas || !size.width || !size.height) return
+    const context = prepareCanvas(canvas, size)
+    if (!context || hoverIndex === null) return
+    const bar = bars[hoverIndex]
+    if (bar) drawDitherPromotion(context, bar.x, bar.y, bar.width, bar.height, color)
+  }, [bars, color, hoverIndex, size])
 
   function move(event: React.PointerEvent<HTMLDivElement>) {
     if (!data.length) return
@@ -134,6 +176,7 @@ export function DitherBars({ data, color }: { data: ChartDownloadPoint[]; color:
   return (
     <div ref={ref} className="relative h-[360px] sm:h-[520px]" onPointerMove={move} onPointerLeave={() => { setHover(null); setHoverIndex(null) }}>
       <canvas ref={canvasRef} className="absolute inset-0 size-full" aria-hidden="true" />
+      <canvas ref={hoverCanvasRef} className="pointer-events-none absolute inset-0 size-full" aria-hidden="true" />
       <svg className="absolute inset-0 size-full overflow-visible" role="img" aria-label={`Bar chart of ${data.length} grouped download periods`}>
         {[0, 0.5, 1].map((fraction) => (
           <text key={fraction} x={plot.left - 8} y={plot.top + (size.height - plot.top - plot.bottom) * fraction} textAnchor="end" dominantBaseline="middle" className="fill-zinc-600 font-mono text-[10px]">{formatCompact(max * (1 - fraction))}</text>
@@ -212,7 +255,7 @@ export function DownloadHeatmap({ data, color }: { data: DownloadPoint[]; color:
       <svg className="absolute inset-0 size-full" role="img" aria-label={`Daily download calendar heatmap from ${data[0]?.day ?? "the selected start"} to ${data.at(-1)?.day ?? "the selected end"}`}>
         <text x={left} y={18} className="fill-zinc-300 font-mono text-[10px] uppercase tracking-wider">Daily downloads · UTC</text>
         <text x={left} y={34} className="fill-zinc-600 font-mono text-[10px]">Every cell is one daily data point</text>
-        {["Sun", "Tue", "Thu", "Sat"].map((day, index) => <text key={day} x={left - 8} y={top + index * 2 * 24 + 10} textAnchor="end" className="fill-zinc-600 font-mono text-[9px]">{day}</text>)}
+        {["Sun", "Tue", "Thu", "Sat"].map((day, index) => <text key={day} x={left - 8} y={top + index * 2 * (cellHeight + gap) + cellHeight / 2} textAnchor="end" dominantBaseline="middle" className="fill-zinc-600 font-mono text-[9px]">{day}</text>)}
         {yearLabels.map(({ year, x }) => <text key={year} x={x} y={size.height - 10} className="fill-zinc-600 font-mono text-[9px]">{year}</text>)}
       </svg>
       <TooltipCard hover={hover} width={size.width} />
