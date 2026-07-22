@@ -86,6 +86,7 @@ export type ChartContextValue = {
   hovered: boolean // parent-driven hover (e.g. the whole card) — lifts the fill
   bloom: BloomInput // glow on the dither canvas
   bloomOnHover: boolean // only bloom while hovered
+  showSparkles: boolean // decorative star field on the dither canvas
 
   // Series register themselves so the canvas knows what (and how) to paint.
   seriesSpecs: Record<string, SeriesSpec>
@@ -191,6 +192,7 @@ export function useChartController({
   hovered = false,
   bloom = "off",
   bloomOnHover = false,
+  showSparkles = true,
   defaultSelectedDataKey = null,
   onSelectionChange,
 }: {
@@ -207,6 +209,7 @@ export function useChartController({
   hovered?: boolean
   bloom?: BloomInput
   bloomOnHover?: boolean
+  showSparkles?: boolean
   defaultSelectedDataKey?: string | null
   onSelectionChange?: (key: string | null) => void
 }): ChartContextValue {
@@ -452,6 +455,7 @@ export function useChartController({
       hovered,
       bloom,
       bloomOnHover,
+      showSparkles,
       seriesSpecs,
       registerSeries,
       unregisterSeries,
@@ -495,6 +499,7 @@ export function useChartController({
       hovered,
       bloom,
       bloomOnHover,
+      showSparkles,
       seriesSpecs,
       registerSeries,
       unregisterSeries,

@@ -194,7 +194,7 @@ function startCartesianLoop({
     // Repaint when a tweak-driven paint input changes (variant, stacking) so
     // the panel updates the fill live — without resetting the entrance reveal.
     const paintSig = `${s.stackType}|${s.configKeys
-      .map((k) => s.seriesSpecs[k]?.variant ?? "")
+      .map((k) => `${s.config[k]?.color ?? ""}:${s.seriesSpecs[k]?.variant ?? ""}`)
       .join(",")}`
     const sigChanged = paintSig !== lastPaintSig
     if (sigChanged) {
@@ -300,7 +300,7 @@ export function CartesianCanvas() {
 
   const { width, height } = ctx.plot
   const { cols, rows } = backingSize(width, height)
-  const { ready, chartType, configKeys, bands, seriesSpecs, y, dataLength } = ctx
+  const { ready, chartType, configKeys, bands, seriesSpecs, y, dataLength, showSparkles } = ctx
 
   // Memoized: the pricey bit in the render path — a `resample` per series to
   // the backing column count. The canvas re-renders on every hover/cursor tick
@@ -329,6 +329,7 @@ export function CartesianCanvas() {
   // column count) matters, so it need not be rebuilt on unrelated re-renders.
   const stars = useMemo(() => {
     const out: Star[] = []
+    if (!showSparkles) return out
     const per = Math.max(4, Math.round(cols / 14))
     configKeys.forEach((key, k) => {
       for (let i = 0; i < per; i++) {
@@ -342,7 +343,7 @@ export function CartesianCanvas() {
       }
     })
     return out
-  }, [configKeys, dataLength, cols])
+  }, [configKeys, dataLength, cols, showSparkles])
 
   // The RAF loop reads these through refs so it always sees the latest values
   // without re-subscribing. Refs are written in an effect (never during

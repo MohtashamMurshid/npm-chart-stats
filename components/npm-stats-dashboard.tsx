@@ -1,6 +1,6 @@
 "use client"
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type CSSProperties, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import {
   ArrowUpRight,
@@ -17,6 +17,8 @@ import {
 import { DownloadsChart } from "@/components/downloads-chart"
 import { PackageMetadata } from "@/components/package-metadata"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import type { DitherColor } from "@/components/dither-kit/palette"
 import {
   aggregateDownloads,
   formatCompact,
@@ -27,8 +29,10 @@ import {
   type DownloadGrouping,
   type NpmStatsResponse,
 } from "@/lib/npm-stats"
+import { cn } from "@/lib/utils"
 
 type RangePreset = "all" | "7d" | "30d" | "1y" | "custom"
+type ChartColor = Exclude<DitherColor, "grey">
 
 type SearchSuggestion = {
   name: string
@@ -51,6 +55,27 @@ const RANGES: Array<{ value: RangePreset; label: string }> = [
   { value: "custom", label: "Custom" },
 ]
 
+const CHART_COLORS = [
+  { value: "green", label: "Teal", accent: "#2dd4bf", hover: "#5eead4" },
+  { value: "blue", label: "Sky", accent: "#60a5fa", hover: "#93c5fd" },
+  { value: "orange", label: "Amber", accent: "#f59e0b", hover: "#fbbf24" },
+  { value: "red", label: "Coral", accent: "#fb7185", hover: "#fda4af" },
+  { value: "pink", label: "Rose", accent: "#f472b6", hover: "#f9a8d4" },
+  { value: "purple", label: "Violet", accent: "#a78bfa", hover: "#c4b5fd" },
+] as const satisfies ReadonlyArray<{
+  value: ChartColor
+  label: string
+  accent: string
+  hover: string
+}>
+
+const CHART_COLOR_KEY = "npm-chart-stats:chart-color"
+const SIMPLIFIED_KEY = "npm-chart-stats:simplified"
+
+function isChartColor(value: string | null): value is ChartColor {
+  return CHART_COLORS.some((color) => color.value === value)
+}
+
 function datesForPreset(preset: RangePreset, customStart: string, customEnd: string) {
   const end = preset === "custom" ? customEnd : todayUtc()
   if (preset === "all") return {}
@@ -59,12 +84,12 @@ function datesForPreset(preset: RangePreset, customStart: string, customEnd: str
   return { start: shiftUtcDay(end, -(days - 1)), end }
 }
 
-function Stat({ label, value, detail }: { label: string; value: string; detail: string }) {
+function Stat({ label, value, detail, simplified }: { label: string; value: string; detail: string; simplified: boolean }) {
   return (
     <div className="min-w-0 border-t border-zinc-800 py-4 lg:border-t-0 lg:border-l lg:px-5 lg:first:border-l-0 lg:first:pl-0">
       <p className="text-xs text-zinc-500">{label}</p>
       <p className="mt-1 font-mono text-xl font-medium tracking-tight text-zinc-100">{value}</p>
-      <p className="mt-1 truncate text-xs text-zinc-600">{detail}</p>
+      {!simplified ? <p className="mt-1 truncate text-xs text-zinc-600">{detail}</p> : null}
     </div>
   )
 }
@@ -106,8 +131,23 @@ export function NpmStatsDashboard({
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([])
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [chartColor, setChartColor] = useState<ChartColor>("green")
+  const [simplified, setSimplified] = useState(false)
   const statsAbortRef = useRef<AbortController | null>(null)
   const chartExportRef = useRef<HTMLDivElement>(null)
+
+  const selectedChartColor = CHART_COLORS.find((color) => color.value === chartColor) ?? CHART_COLORS[0]
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      const storedColor = window.localStorage.getItem(CHART_COLOR_KEY)
+      const storedSimplified = window.localStorage.getItem(SIMPLIFIED_KEY)
+      if (isChartColor(storedColor)) setChartColor(storedColor)
+      if (storedSimplified === "true") setSimplified(true)
+    }, 0)
+
+    return () => window.clearTimeout(timeout)
+  }, [])
 
   const loadStats = useCallback(
     async (
@@ -257,29 +297,46 @@ export function NpmStatsDashboard({
     window.setTimeout(() => setCopied(false), 1600)
   }
 
+  function selectChartColor(color: ChartColor) {
+    setChartColor(color)
+    window.localStorage.setItem(CHART_COLOR_KEY, color)
+  }
+
+  function setSimplifiedMode(checked: boolean) {
+    setSimplified(checked)
+    window.localStorage.setItem(SIMPLIFIED_KEY, String(checked))
+  }
+
   return (
-    <main className="min-h-screen bg-[#090909] text-zinc-100">
-      <div className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 lg:px-10">
-        <header className="flex h-16 items-center justify-between border-b border-zinc-800">
+    <main
+      data-simplified={simplified}
+      style={{
+        "--chart-accent": selectedChartColor.accent,
+        "--chart-accent-hover": selectedChartColor.hover,
+      } as CSSProperties}
+      className={cn("min-h-screen text-zinc-100", simplified ? "bg-zinc-950" : "bg-[#090909]")}
+    >
+      <div className={cn("mx-auto w-full px-4 sm:px-6", simplified ? "max-w-6xl lg:px-8" : "max-w-[1440px] lg:px-10")}>
+        <header className={cn("flex items-center justify-between border-b border-zinc-800", simplified ? "h-12" : "h-16")}>
           <Link href="/" className="flex items-center gap-2 font-mono text-sm font-medium" aria-label="npm chart stats home">
-            <span className="text-violet-400">▰</span>
+            <span className="text-[var(--chart-accent)]">▰</span>
             npm chart stats
           </Link>
-          <a
+          {!simplified ? <a
             href="https://github.com/npm/registry"
             target="_blank"
             rel="noreferrer"
             className="hidden items-center gap-1.5 text-xs text-zinc-600 transition-colors hover:text-zinc-300 sm:flex"
           >
             npm public data <ArrowUpRight className="size-3" />
-          </a>
+          </a> : null}
         </header>
 
-        <section className="py-8 sm:py-10">
+        <section className={simplified ? "py-5" : "py-8 sm:py-10"}>
           <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h1 className="text-2xl font-medium tracking-tight sm:text-3xl">npm download history</h1>
-              <p className="mt-1 text-sm text-zinc-500">Search a package. See how its downloads change over time.</p>
+              <h1 className={cn("font-medium tracking-tight", simplified ? "text-xl" : "text-2xl sm:text-3xl")}>npm download history</h1>
+              {!simplified ? <p className="mt-1 text-sm text-zinc-500">Search a package. See how its downloads change over time.</p> : null}
             </div>
           </div>
 
@@ -300,13 +357,13 @@ export function NpmStatsDashboard({
                   autoComplete="off"
                   spellCheck={false}
                   placeholder="react, vite, @types/node…"
-                  className="h-12 min-w-0 flex-1 bg-transparent font-mono text-sm text-zinc-100 outline-none placeholder:text-zinc-700"
+                  className={cn("min-w-0 flex-1 bg-transparent font-mono text-sm text-zinc-100 outline-none placeholder:text-zinc-700", simplified ? "h-10" : "h-12")}
                 />
               </div>
               <Button
                 type="submit"
                 disabled={loading || !query.trim()}
-                className="h-12 rounded-none border-l border-zinc-700 bg-zinc-100 px-5 text-zinc-950 hover:bg-white"
+                className={cn("rounded-none border-l border-zinc-700 bg-zinc-100 px-5 text-zinc-950 hover:bg-white", simplified ? "h-10" : "h-12")}
               >
                 {loading ? <LoaderCircle className="animate-spin" /> : <Search />}
                 <span className="hidden sm:inline">Search package</span>
@@ -356,21 +413,21 @@ export function NpmStatsDashboard({
 
           {!loading && data ? (
             <div>
-              <div className="flex flex-col gap-5 border-t border-zinc-800 py-6 sm:flex-row sm:items-start sm:justify-between">
+              <div className={cn("flex flex-col border-t border-zinc-800 sm:flex-row sm:items-start sm:justify-between", simplified ? "gap-3 py-4" : "gap-5 py-6")}>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h2 className="break-all font-mono text-xl font-medium text-zinc-50 sm:text-2xl">{data.metadata.name}</h2>
                     <span className="font-mono text-xs text-zinc-600">v{data.metadata.version}</span>
                     {data.metadata.deprecated ? <span className="border border-amber-800 px-2 py-0.5 font-mono text-[10px] text-amber-300">Deprecated</span> : null}
                   </div>
-                  <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-500">{data.metadata.description}</p>
+                  {!simplified ? <p className="mt-2 max-w-3xl text-sm leading-6 text-zinc-500">{data.metadata.description}</p> : null}
                   {data.metadata.deprecated ? <p className="mt-2 text-xs text-amber-300">{data.metadata.deprecated}</p> : null}
-                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
-                    <a className="inline-flex items-center gap-1 text-violet-400 hover:text-violet-300" href={`https://www.npmjs.com/package/${encodeURIComponent(data.metadata.name)}`} target="_blank" rel="noreferrer">npm <ArrowUpRight className="size-3" /></a>
+                  {!simplified ? <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs">
+                    <a className="inline-flex items-center gap-1 text-[var(--chart-accent)] hover:text-[var(--chart-accent-hover)]" href={`https://www.npmjs.com/package/${encodeURIComponent(data.metadata.name)}`} target="_blank" rel="noreferrer">npm <ArrowUpRight className="size-3" /></a>
                     {data.metadata.repository ? <a className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-200" href={data.metadata.repository} target="_blank" rel="noreferrer">Repository <ArrowUpRight className="size-3" /></a> : null}
                     {data.metadata.homepage ? <a className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-200" href={data.metadata.homepage} target="_blank" rel="noreferrer">Homepage <ArrowUpRight className="size-3" /></a> : null}
                     {data.metadata.bugs ? <a className="inline-flex items-center gap-1 text-zinc-500 hover:text-zinc-200" href={data.metadata.bugs} target="_blank" rel="noreferrer">Issues <ArrowUpRight className="size-3" /></a> : null}
-                  </div>
+                  </div> : null}
                 </div>
                 <button
                   type="button"
@@ -382,14 +439,43 @@ export function NpmStatsDashboard({
                 </button>
               </div>
 
-              <section className="border-y border-zinc-800 py-5 sm:py-7">
+              <section className={cn("border-y border-zinc-800", simplified ? "py-4" : "py-5 sm:py-7")}>
                 <div className="mb-5 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
                   <div>
                     <h2 className="text-base font-medium">Downloads over time</h2>
                     <p className="mt-1 font-mono text-[11px] text-zinc-600">{formatDate(data.downloads.start)} — {formatDate(data.downloads.end)} · UTC</p>
                   </div>
 
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <fieldset className="flex items-center gap-2" aria-label="Chart color">
+                        <legend className="sr-only">Chart color</legend>
+                        <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-600">Color</span>
+                        <div className="flex items-center gap-1.5">
+                          {CHART_COLORS.map((color) => (
+                            <button
+                              key={color.value}
+                              type="button"
+                              aria-label={`Use ${color.label} chart color`}
+                              aria-pressed={chartColor === color.value}
+                              title={color.label}
+                              onClick={() => selectChartColor(color.value)}
+                              className="grid size-5 place-items-center rounded-full outline-none ring-offset-2 ring-offset-[#090909] transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-zinc-400"
+                            >
+                              <span
+                                className={cn("size-2.5 rounded-full transition-all", chartColor === color.value && "ring-2 ring-zinc-100 ring-offset-2 ring-offset-[#090909]")}
+                                style={{ backgroundColor: color.accent }}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      </fieldset>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+                        <Switch checked={simplified} onCheckedChange={setSimplifiedMode} aria-label="Simplify dashboard" />
+                        Simplify
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                     <div className="flex flex-wrap gap-1 border border-zinc-800 p-1">
                       {RANGES.map((item) => (
                         <button key={item.value} type="button" onClick={() => selectRange(item.value)} className={controlClass(range === item.value)}>
@@ -400,6 +486,7 @@ export function NpmStatsDashboard({
                     <div className="flex gap-1">
                       <Button type="button" variant="outline" size="icon" className="border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white" onClick={exportCsv} title="Download CSV" aria-label="Download CSV"><FileDown /></Button>
                       <Button type="button" variant="outline" size="icon" className="border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white" onClick={exportPng} title="Download PNG" aria-label="Download PNG"><ImageDown /></Button>
+                    </div>
                     </div>
                   </div>
                 </div>
@@ -424,26 +511,26 @@ export function NpmStatsDashboard({
                 </div>
 
                 <div ref={chartExportRef} className="overflow-hidden">
-                  <DownloadsChart points={data.downloads.points} grouping={grouping} />
+                  <DownloadsChart points={data.downloads.points} grouping={grouping} color={chartColor} simplified={simplified} />
                 </div>
-                {range === "all" && data.downloads.start === "2015-01-10" ? (
+                {!simplified && range === "all" && data.downloads.start === "2015-01-10" ? (
                   <p className="mt-2 text-[11px] leading-5 text-zinc-700">“All time” begins January 10, 2015, the earliest daily download date exposed by npm’s public API.</p>
                 ) : null}
               </section>
 
               <div className="grid py-2 sm:grid-cols-2 lg:grid-cols-4">
-                <Stat label="Total downloads" value={formatCompact(data.downloads.total)} detail={`${formatNumber(data.downloads.total)} in range`} />
-                <Stat label="Daily average" value={formatCompact(Math.round(data.downloads.average))} detail={`Across ${formatNumber(data.downloads.points.length)} tracked days`} />
-                <Stat label="Peak day" value={formatCompact(data.downloads.peak?.downloads ?? 0)} detail={data.downloads.peak ? formatDate(data.downloads.peak.day) : "No recorded downloads"} />
-                <Stat label="Versions" value={formatNumber(data.metadata.versionCount)} detail={`Latest v${data.metadata.version}`} />
+                <Stat label="Total downloads" value={formatCompact(data.downloads.total)} detail={`${formatNumber(data.downloads.total)} in range`} simplified={simplified} />
+                <Stat label="Daily average" value={formatCompact(Math.round(data.downloads.average))} detail={`Across ${formatNumber(data.downloads.points.length)} tracked days`} simplified={simplified} />
+                <Stat label="Peak day" value={formatCompact(data.downloads.peak?.downloads ?? 0)} detail={data.downloads.peak ? formatDate(data.downloads.peak.day) : "No recorded downloads"} simplified={simplified} />
+                <Stat label="Versions" value={formatNumber(data.metadata.versionCount)} detail={`Latest v${data.metadata.version}`} simplified={simplified} />
               </div>
 
-              <PackageMetadata metadata={data.metadata} scores={data.scores} />
+              {!simplified ? <PackageMetadata metadata={data.metadata} scores={data.scores} /> : null}
             </div>
           ) : null}
         </section>
 
-        <footer className="mt-16 flex items-center justify-between border-t border-zinc-800 py-6 text-xs text-zinc-700">
+        <footer className={cn("items-center justify-between border-t border-zinc-800 py-6 text-xs text-zinc-700", simplified ? "hidden" : "mt-16 flex")}>
           <span>npm chart stats</span>
           <span>Data from npm</span>
         </footer>

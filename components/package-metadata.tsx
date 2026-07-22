@@ -35,7 +35,7 @@ function DependencyList({ title, dependencies, defaultOpen = false }: { title: s
         <div className="max-h-64 overflow-y-auto border-t border-zinc-900 py-1">
           {entries.map(([name, version]) => (
             <div key={name} className="flex items-baseline justify-between gap-3 py-2">
-              <a href={`https://www.npmjs.com/package/${encodeURIComponent(name)}`} target="_blank" rel="noreferrer" className="truncate font-mono text-xs text-violet-400 hover:text-violet-300">{name}</a>
+              <a href={`https://www.npmjs.com/package/${encodeURIComponent(name)}`} target="_blank" rel="noreferrer" className="truncate font-mono text-xs text-[var(--chart-accent)] hover:text-[var(--chart-accent-hover)]">{name}</a>
               <span className="shrink-0 font-mono text-[11px] text-zinc-600">{version}</span>
             </div>
           ))}
@@ -54,7 +54,7 @@ function ScoreBar({ label, value }: { label: string; value: number }) {
         <span className="font-mono text-xs tabular-nums text-zinc-300">{percentage}</span>
       </div>
       <div className="h-px bg-zinc-800">
-        <div className="h-px bg-violet-400" style={{ width: `${percentage}%` }} />
+        <div className="h-px bg-[var(--chart-accent)]" style={{ width: `${percentage}%` }} />
       </div>
     </div>
   )
@@ -126,7 +126,7 @@ export function PackageMetadata({ metadata, scores }: { metadata: PackageMetadat
           {metadata.recentVersions.map((release, index) => (
             <div key={release.version} className="flex items-center justify-between gap-4 border-t border-zinc-900 py-2.5 first:border-t-0 first:pt-0">
               <div className="flex min-w-0 items-center gap-3">
-                <span className={`size-1 shrink-0 ${index === 0 ? "bg-violet-400" : "bg-zinc-700"}`} />
+                <span className={`size-1 shrink-0 ${index === 0 ? "bg-[var(--chart-accent)]" : "bg-zinc-700"}`} />
                 <span className="truncate font-mono text-xs text-zinc-300">{release.version}</span>
               </div>
               <span className="shrink-0 font-mono text-[10px] text-zinc-600">{release.published ? formatDate(release.published) : "Date unavailable"}</span>
