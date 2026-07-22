@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "npm chart stats",
-  description: "Track npm package downloads over time.",
+  title: "npm chart stats — package download intelligence",
+  description: "Search any npm package and explore download history, release metadata, dependencies, maintainers, and registry health signals.",
 }
 
 export default function RootLayout({

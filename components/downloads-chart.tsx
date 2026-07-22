@@ -1,52 +1,52 @@
 "use client"
 
+import { useMemo } from "react"
+
 import { Area } from "@/components/dither-kit/area"
 import { AreaChart } from "@/components/dither-kit/area-chart"
 import type { ChartConfig } from "@/components/dither-kit/chart-context"
+import { Grid } from "@/components/dither-kit/grid"
 import { Legend } from "@/components/dither-kit/legend"
 import { Tooltip } from "@/components/dither-kit/tooltip"
 import { XAxis } from "@/components/dither-kit/x-axis"
 import { YAxis } from "@/components/dither-kit/y-axis"
-
-const downloads = [
-  { day: "Mon", weeklyDownloads: 184_200 },
-  { day: "Tue", weeklyDownloads: 221_800 },
-  { day: "Wed", weeklyDownloads: 208_400 },
-  { day: "Thu", weeklyDownloads: 264_100 },
-  { day: "Fri", weeklyDownloads: 291_600 },
-  { day: "Sat", weeklyDownloads: 247_300 },
-  { day: "Sun", weeklyDownloads: 318_900 },
-]
+import {
+  aggregateDownloads,
+  formatCompact,
+  formatNumber,
+  type DownloadGrouping,
+  type DownloadPoint,
+} from "@/lib/npm-stats"
 
 const config = {
-  weeklyDownloads: {
+  downloads: {
     label: "Downloads",
     color: "purple",
   },
 } satisfies ChartConfig
 
-const formatCompact = (value: number) =>
-  new Intl.NumberFormat("en", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value)
+export function DownloadsChart({
+  points,
+  grouping,
+}: {
+  points: DownloadPoint[]
+  grouping: DownloadGrouping
+}) {
+  const downloads = useMemo(() => aggregateDownloads(points, grouping), [grouping, points])
 
-const formatDownloads = (value: number) =>
-  new Intl.NumberFormat("en").format(value)
-
-export function DownloadsChart() {
   return (
     <AreaChart
       data={downloads}
       config={config}
-      bloom="aura"
-      className="h-72"
+      bloom="off"
+      className="h-[360px] sm:h-[520px]"
     >
-      <XAxis dataKey="day" />
+      <Grid horizontal />
+      <XAxis dataKey="label" maxTicks={6} />
       <YAxis tickFormatter={formatCompact} />
       <Legend />
-      <Tooltip labelKey="day" valueFormatter={formatDownloads} />
-      <Area dataKey="weeklyDownloads" variant="gradient" />
+      <Tooltip labelKey="label" valueFormatter={formatNumber} />
+      <Area dataKey="downloads" variant="solid" />
     </AreaChart>
   )
 }
