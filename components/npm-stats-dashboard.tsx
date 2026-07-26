@@ -1,6 +1,7 @@
 "use client"
 
 import { type CSSProperties, type FormEvent, useEffect, useMemo, useRef, useState } from "react"
+import Image from "next/image"
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import {
@@ -13,13 +14,23 @@ import {
   LoaderCircle,
   PackageSearch,
   Search,
+  Share2,
+  X,
 } from "lucide-react"
 
 import { DownloadsChart, type ChartMode } from "@/components/downloads-chart"
 import { PackageMetadata } from "@/components/package-metadata"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import type { DitherColor } from "@/components/dither-kit/palette"
+import {
+  CHART_COLORS,
+  CHART_RANGES as RANGES,
+  colorOption,
+  datesForRange,
+  isChartColor,
+  type ChartColor,
+  type ChartRangePreset as RangePreset,
+} from "@/lib/chart-options"
 import {
   buildDownloadsCsv,
   composeBrandedChartPng,
@@ -36,15 +47,13 @@ import {
   formatCompact,
   formatDate,
   formatNumber,
-  shiftUtcDay,
   todayUtc,
   type DownloadGrouping,
 } from "@/lib/npm-stats"
 import { cn } from "@/lib/utils"
 
-type RangePreset = "all" | "7d" | "30d" | "1y" | "custom"
-type ChartColor = Exclude<DitherColor, "grey">
 type ExportStatus = "idle" | "saving" | "saved-csv" | "saved-png" | "error"
+type ShareStatus = "idle" | "copied" | "error"
 
 type StatsRequest = {
   packageName: string
@@ -60,28 +69,6 @@ const GROUPINGS: Array<{ value: DownloadGrouping; label: string }> = [
   { value: "year", label: "Year" },
 ]
 
-const RANGES: Array<{ value: RangePreset; label: string }> = [
-  { value: "all", label: "All time" },
-  { value: "7d", label: "7 days" },
-  { value: "30d", label: "30 days" },
-  { value: "1y", label: "1 year" },
-  { value: "custom", label: "Custom" },
-]
-
-const CHART_COLORS = [
-  { value: "green", label: "Teal", accent: "#2dd4bf", hover: "#5eead4" },
-  { value: "blue", label: "Sky", accent: "#60a5fa", hover: "#93c5fd" },
-  { value: "orange", label: "Amber", accent: "#f59e0b", hover: "#fbbf24" },
-  { value: "red", label: "Coral", accent: "#fb7185", hover: "#fda4af" },
-  { value: "pink", label: "Rose", accent: "#f472b6", hover: "#f9a8d4" },
-  { value: "purple", label: "Violet", accent: "#a78bfa", hover: "#c4b5fd" },
-] as const satisfies ReadonlyArray<{
-  value: ChartColor
-  label: string
-  accent: string
-  hover: string
-}>
-
 const CHART_MODES: Array<{ value: ChartMode; label: string }> = [
   { value: "area", label: "Area" },
   { value: "bars", label: "Bars" },
@@ -91,18 +78,7 @@ const CHART_MODES: Array<{ value: ChartMode; label: string }> = [
 
 const CHART_COLOR_KEY = "npm-chart-stats:chart-color"
 const SIMPLIFIED_KEY = "npm-chart-stats:simplified"
-
-function isChartColor(value: string | null): value is ChartColor {
-  return CHART_COLORS.some((color) => color.value === value)
-}
-
-function datesForPreset(preset: RangePreset, customStart: string, customEnd: string) {
-  const end = preset === "custom" ? customEnd : todayUtc()
-  if (preset === "all") return {}
-  if (preset === "custom") return { start: customStart, end }
-  const days = preset === "7d" ? 7 : preset === "30d" ? 30 : 365
-  return { start: shiftUtcDay(end, -(days - 1)), end }
-}
+const README_SHARE_PANEL_ID = "readme-share-panel"
 
 function useDebouncedValue<T>(value: T, delay: number) {
   const [debouncedValue, setDebouncedValue] = useState(value)
@@ -144,23 +120,29 @@ export function NpmStatsDashboard({
   initialRange,
   initialStart,
   initialEnd,
+  initialGrouping,
+  initialColor,
 }: {
   initialPackage: string
   initialRange: RangePreset
   initialStart: string
   initialEnd: string
+  initialGrouping: DownloadGrouping
+  initialColor?: ChartColor
 }) {
   const [query, setQuery] = useState(initialPackage)
   const [range, setRange] = useState<RangePreset>(initialRange)
   const [customStart, setCustomStart] = useState(initialStart)
   const [customEnd, setCustomEnd] = useState(initialEnd)
-  const [grouping, setGrouping] = useState<DownloadGrouping>("day")
+  const [grouping, setGrouping] = useState<DownloadGrouping>(initialGrouping)
   const [showSuggestions, setShowSuggestions] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [chartColor, setChartColor] = useState<ChartColor>("green")
+  const [chartColor, setChartColor] = useState<ChartColor>(initialColor ?? "green")
   const [chartMode, setChartMode] = useState<ChartMode>("area")
   const [simplified, setSimplified] = useState(false)
   const [exportStatus, setExportStatus] = useState<ExportStatus>("idle")
+  const [shareOpen, setShareOpen] = useState(false)
+  const [shareStatus, setShareStatus] = useState<ShareStatus>("idle")
   const [chartExportElement, setChartExportElement] = useState<HTMLDivElement | null>(null)
   const [statsRequest, setStatsRequest] = useState<StatsRequest>({
     packageName: initialPackage,
@@ -169,8 +151,9 @@ export function NpmStatsDashboard({
     customEnd: initialEnd,
   })
   const exportStatusTimeoutRef = useRef<number | null>(null)
+  const shareStatusTimeoutRef = useRef<number | null>(null)
 
-  const requestedDates = datesForPreset(
+  const requestedDates = datesForRange(
     statsRequest.range,
     statsRequest.customStart,
     statsRequest.customEnd
@@ -202,15 +185,50 @@ export function NpmStatsDashboard({
       ? (suggestionsQuery.data ?? [])
       : []
 
-  const selectedChartColor = CHART_COLORS.find((color) => color.value === chartColor) ?? CHART_COLORS[0]
+  const selectedChartColor = colorOption(chartColor)
   const renderedChartMode = simplified ? "area" : chartMode
   const groupingDisabled = renderedChartMode === "heatmap" || renderedChartMode === "radar"
+  const shareDetails = useMemo(() => {
+    if (
+      typeof window === "undefined" ||
+      !data ||
+      statsQuery.isPlaceholderData
+    ) {
+      return null
+    }
+
+    const imageParams = new URLSearchParams({
+      package: data.metadata.name,
+      range: statsRequest.range,
+      group: grouping,
+      color: chartColor,
+    })
+    const dashboardParams = new URLSearchParams(imageParams)
+    if (statsRequest.range === "custom") {
+      imageParams.set("start", statsRequest.customStart)
+      imageParams.set("end", statsRequest.customEnd)
+      dashboardParams.set("start", statsRequest.customStart)
+      dashboardParams.set("end", statsRequest.customEnd)
+    }
+    const appOrigin = window.location.origin
+    const imageUrl = `${appOrigin}/api/chart?${imageParams}`
+    const dashboardUrl = `${appOrigin}/?${dashboardParams}`
+    const markdown = `[![${data.metadata.name} npm download statistics](${imageUrl})](${dashboardUrl})`
+
+    return { imageUrl, dashboardUrl, markdown }
+  }, [
+    chartColor,
+    data,
+    grouping,
+    statsQuery.isPlaceholderData,
+    statsRequest,
+  ])
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
       const storedColor = window.localStorage.getItem(CHART_COLOR_KEY)
       const storedSimplified = window.localStorage.getItem(SIMPLIFIED_KEY)
-      if (isChartColor(storedColor)) setChartColor(storedColor)
+      if (!initialColor && isChartColor(storedColor)) setChartColor(storedColor)
       if (storedSimplified === "true") {
         setChartMode("area")
         setSimplified(true)
@@ -218,7 +236,7 @@ export function NpmStatsDashboard({
     }, 0)
 
     return () => window.clearTimeout(timeout)
-  }, [])
+  }, [initialColor])
 
   useEffect(() => {
     if (!data || statsQuery.isPlaceholderData) return
@@ -226,18 +244,23 @@ export function NpmStatsDashboard({
     const browserParams = new URLSearchParams({
       package: data.metadata.name,
       range: statsRequest.range,
+      group: grouping,
+      color: chartColor,
     })
     if (statsRequest.range === "custom") {
       browserParams.set("start", statsRequest.customStart)
       browserParams.set("end", statsRequest.customEnd)
     }
     window.history.replaceState(null, "", `?${browserParams}`)
-  }, [data, statsQuery.isPlaceholderData, statsRequest])
+  }, [chartColor, data, grouping, statsQuery.isPlaceholderData, statsRequest])
 
   useEffect(() => {
     return () => {
       if (exportStatusTimeoutRef.current !== null) {
         window.clearTimeout(exportStatusTimeoutRef.current)
+      }
+      if (shareStatusTimeoutRef.current !== null) {
+        window.clearTimeout(shareStatusTimeoutRef.current)
       }
     }
   }, [])
@@ -404,6 +427,31 @@ export function NpmStatsDashboard({
     await navigator.clipboard.writeText(`npm install ${data.metadata.name}`)
     setCopied(true)
     window.setTimeout(() => setCopied(false), 1600)
+  }
+
+  function showTemporaryShareStatus(status: Exclude<ShareStatus, "idle">) {
+    if (shareStatusTimeoutRef.current !== null) {
+      window.clearTimeout(shareStatusTimeoutRef.current)
+    }
+    setShareStatus(status)
+    shareStatusTimeoutRef.current = window.setTimeout(() => {
+      setShareStatus("idle")
+      shareStatusTimeoutRef.current = null
+    }, 2400)
+  }
+
+  async function copyReadmeMarkdown() {
+    if (!shareDetails) {
+      showTemporaryShareStatus("error")
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareDetails.markdown)
+      showTemporaryShareStatus("copied")
+    } catch {
+      showTemporaryShareStatus("error")
+    }
   }
 
   function selectChartColor(color: ChartColor) {
@@ -641,6 +689,26 @@ export function NpmStatsDashboard({
                       >
                         {exportStatus === "saving" ? <LoaderCircle className="animate-spin" /> : <ImageDown />}
                       </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className={cn(
+                          "border-zinc-800 bg-transparent text-zinc-500 hover:bg-zinc-900 hover:text-white",
+                          shareOpen && "border-zinc-600 bg-zinc-900 text-white"
+                        )}
+                        onClick={() => {
+                          setShareOpen((open) => !open)
+                          setShareStatus("idle")
+                        }}
+                        disabled={fetching || !data || statsQuery.isPlaceholderData}
+                        title="Embed in a GitHub README"
+                        aria-label="Embed chart in a GitHub README"
+                        aria-expanded={shareOpen}
+                        aria-controls={README_SHARE_PANEL_ID}
+                      >
+                        <Share2 />
+                      </Button>
                     </div>
                     </div>
                   </div>
@@ -652,6 +720,89 @@ export function NpmStatsDashboard({
                     <label className="flex-1 font-mono text-[10px] uppercase tracking-wide text-zinc-600">End date<input type="date" value={customEnd} min={customStart} max={todayUtc()} onChange={(event) => setCustomEnd(event.target.value)} className="mt-1.5 h-9 w-full border border-zinc-800 bg-black px-3 font-mono text-xs text-zinc-300 outline-none focus:border-zinc-600" /></label>
                     <Button type="button" className="h-9 bg-zinc-100 text-zinc-950 hover:bg-white" onClick={() => requestStats(selectedPackage, "custom", customStart, customEnd)}><CalendarDays /> Apply dates</Button>
                   </div>
+                ) : null}
+
+                {shareOpen && shareDetails ? (
+                  <section
+                    id={README_SHARE_PANEL_ID}
+                    aria-labelledby={`${README_SHARE_PANEL_ID}-title`}
+                    className="mb-6 border border-zinc-700 bg-zinc-950 p-4 sm:p-5"
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h3
+                          id={`${README_SHARE_PANEL_ID}-title`}
+                          className="text-sm font-medium text-zinc-100"
+                        >
+                          Embed this chart in a GitHub README
+                        </h3>
+                        <p className="mt-1 text-xs leading-5 text-zinc-500">
+                          The card uses the selected range, grouping, and color.
+                          README cards use the Area chart and refresh their npm data hourly.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="shrink-0 text-zinc-600 hover:text-white"
+                        onClick={() => {
+                          setShareOpen(false)
+                          setShareStatus("idle")
+                        }}
+                        aria-label="Close README sharing panel"
+                      >
+                        <X />
+                      </Button>
+                    </div>
+
+                    <a
+                      href={shareDetails.dashboardUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-4 block overflow-hidden rounded-lg border border-zinc-800 bg-[#090909] transition-colors hover:border-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                      title="Open the matching interactive dashboard"
+                    >
+                      <Image
+                        src={shareDetails.imageUrl}
+                        alt={`${data.metadata.name} npm download statistics README card preview`}
+                        width={1200}
+                        height={630}
+                        unoptimized
+                        className="h-auto w-full"
+                      />
+                    </a>
+
+                    <label className="mt-4 block font-mono text-[10px] uppercase tracking-wide text-zinc-600">
+                      README Markdown
+                      <textarea
+                        readOnly
+                        rows={4}
+                        value={shareDetails.markdown}
+                        onFocus={(event) => event.currentTarget.select()}
+                        className="mt-1.5 w-full resize-none border border-zinc-800 bg-black p-3 font-mono text-[11px] normal-case leading-5 tracking-normal text-zinc-400 outline-none focus:border-zinc-600"
+                      />
+                    </label>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <Button
+                        type="button"
+                        className="bg-zinc-100 text-zinc-950 hover:bg-white"
+                        onClick={() => void copyReadmeMarkdown()}
+                      >
+                        {shareStatus === "copied" ? <Check /> : <Clipboard />}
+                        {shareStatus === "copied" ? "Copied Markdown" : "Copy Markdown"}
+                      </Button>
+                      <span
+                        className="text-xs text-zinc-500"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        {shareStatus === "copied" ? "Paste it directly into your README.md." : null}
+                        {shareStatus === "error" ? "Could not copy. Select the Markdown above instead." : null}
+                      </span>
+                    </div>
+                  </section>
                 ) : null}
 
                 <div className="mb-2 flex items-center justify-between gap-4">
