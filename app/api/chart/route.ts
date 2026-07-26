@@ -3,10 +3,11 @@ import {
   isChartColor,
   isChartRange,
   isDownloadGrouping,
+  isValidIsoDay,
 } from "@/lib/chart-options"
 import { renderChartCard, renderChartError } from "@/lib/chart-card-svg"
 import { todayUtc } from "@/lib/npm-stats"
-import { getNpmStats, isValidIsoDay, NpmStatsError } from "@/lib/npm-stats-server"
+import { getNpmStats, NpmStatsError } from "@/lib/npm-stats-server"
 
 const SVG_HEADERS = {
   "Content-Type": "image/svg+xml; charset=utf-8",
@@ -69,6 +70,21 @@ export async function GET(request: Request) {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "An unexpected error occurred."
+    const status = error instanceof NpmStatsError ? error.status : 500
+    const requestUrl = new URL(request.url)
+    const context = {
+      status,
+      package: requestUrl.searchParams.get("package")?.slice(0, 214) ?? "",
+      range: requestUrl.searchParams.get("range") ?? "30d",
+      group: requestUrl.searchParams.get("group") ?? "day",
+      color: requestUrl.searchParams.get("color") ?? "green",
+      error: message,
+    }
+    if (status >= 500) {
+      console.error("Chart card request failed", context)
+    } else {
+      console.warn("Chart card request rejected", context)
+    }
     return new Response(renderChartError(message), {
       headers: {
         ...SVG_HEADERS,

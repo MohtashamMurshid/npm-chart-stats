@@ -9,9 +9,9 @@ import {
   shiftUtcDay,
   todayUtc,
 } from "@/lib/npm-stats"
+import { isValidIsoDay } from "@/lib/chart-options"
 
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
-const ISO_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const DOWNLOAD_CHUNK_DAYS = 500
 
 type RegistryPerson = {
@@ -44,11 +44,12 @@ type RegistryVersion = {
   _nodeVersion?: string
 }
 
-type AbbreviatedPackument = {
+type Packument = {
   name: string
   modified?: string
   "dist-tags"?: Record<string, string>
   versions?: Record<string, RegistryVersion>
+  time?: { created?: string }
 }
 
 type SearchResponse = {
@@ -77,12 +78,6 @@ export class NpmStatsError extends Error {
   ) {
     super(message)
   }
-}
-
-export function isValidIsoDay(value: string | null | undefined): value is string {
-  if (!value || !ISO_DAY_PATTERN.test(value)) return false
-  const date = new Date(`${value}T00:00:00.000Z`)
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 function laterDay(...days: Array<string | undefined>) {
@@ -121,7 +116,7 @@ function normalizeKeywords(value?: string[] | string) {
 }
 
 function buildMetadata(
-  packument: AbbreviatedPackument,
+  packument: Packument,
   latest: RegistryVersion,
   lastPublished?: string
 ): PackageMetadata {
@@ -156,6 +151,7 @@ function buildMetadata(
       .map(normalizePerson)
       .filter((person): person is PackagePerson => Boolean(person)),
     keywords: normalizeKeywords(latest.keywords),
+    created: packument.time?.created,
     modified: packument.modified,
     lastPublished,
     versionCount: Object.keys(packument.versions ?? {}).length,
@@ -200,11 +196,13 @@ async function fetchJson<T>(url: string, notFoundMessage: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-async function fetchAbbreviatedPackument(packageName: string) {
+async function fetchPackument(packageName: string, includeCreated: boolean) {
   const response = await fetch(`https://registry.npmjs.org/${encodeURIComponent(packageName)}`, {
-    cache: "no-store",
+    next: { revalidate: 3600 },
     headers: {
-      Accept: "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8",
+      Accept: includeCreated
+        ? "application/json"
+        : "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8",
     },
   })
   if (response.status === 404) {
@@ -213,7 +211,7 @@ async function fetchAbbreviatedPackument(packageName: string) {
   if (!response.ok) {
     throw new NpmStatsError("npm is temporarily unavailable. Please try again.", 502)
   }
-  return response.json() as Promise<AbbreviatedPackument>
+  return response.json() as Promise<Packument>
 }
 
 async function fetchDownloadRange(packageName: string, start: string, end: string) {
@@ -251,7 +249,7 @@ export async function getNpmStats({
 
   const encodedName = encodeURIComponent(packageName)
   const [packument, latest, search] = await Promise.all([
-    fetchAbbreviatedPackument(packageName),
+    fetchPackument(packageName, !requestedStart),
     fetchJson<RegistryVersion>(
       `https://registry.npmjs.org/${encodedName}/latest`,
       `The package “${packageName}” was not found on npm.`

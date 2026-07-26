@@ -7,6 +7,8 @@ import {
 export type ChartRangePreset = "all" | "7d" | "30d" | "1y" | "custom"
 export type ChartColor = "green" | "blue" | "orange" | "red" | "pink" | "purple"
 
+const ISO_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
 export const CHART_RANGES = [
   { value: "all", label: "All time" },
   { value: "7d", label: "7 days" },
@@ -45,6 +47,12 @@ export function isDownloadGrouping(
   value: string | null | undefined
 ): value is DownloadGrouping {
   return typeof value === "string" && VALID_GROUPINGS.has(value as DownloadGrouping)
+}
+
+export function isValidIsoDay(value: string | null | undefined): value is string {
+  if (!value || !ISO_DAY_PATTERN.test(value)) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
 export function colorOption(value: ChartColor) {
