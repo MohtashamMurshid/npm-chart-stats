@@ -1,9 +1,11 @@
 import { NpmStatsDashboard } from "@/components/npm-stats-dashboard"
+import {
+  isChartColor,
+  isChartRange,
+  isDownloadGrouping,
+  type ChartColor,
+} from "@/lib/chart-options"
 import { shiftUtcDay, todayUtc } from "@/lib/npm-stats"
-
-type RangePreset = "all" | "7d" | "30d" | "1y" | "custom"
-
-const VALID_RANGES = new Set<RangePreset>(["all", "7d", "30d", "1y", "custom"])
 
 export default async function Home({
   searchParams,
@@ -13,11 +15,15 @@ export default async function Home({
   const params = await searchParams
   const packageName = typeof params.package === "string" ? params.package : "react"
   const requestedRange = typeof params.range === "string" ? params.range : "all"
-  const range = VALID_RANGES.has(requestedRange as RangePreset)
-    ? (requestedRange as RangePreset)
-    : "all"
+  const range = isChartRange(requestedRange) ? requestedRange : "all"
   const end = typeof params.end === "string" ? params.end : todayUtc()
   const start = typeof params.start === "string" ? params.start : shiftUtcDay(end, -29)
+  const requestedGrouping = typeof params.group === "string" ? params.group : undefined
+  const grouping = isDownloadGrouping(requestedGrouping) ? requestedGrouping : "day"
+  const requestedColor = typeof params.color === "string" ? params.color : undefined
+  const initialColor: ChartColor | undefined = isChartColor(requestedColor)
+    ? requestedColor
+    : undefined
 
   return (
     <NpmStatsDashboard
@@ -25,6 +31,8 @@ export default async function Home({
       initialRange={range}
       initialStart={start}
       initialEnd={end}
+      initialGrouping={grouping}
+      initialColor={initialColor}
     />
   )
 }
